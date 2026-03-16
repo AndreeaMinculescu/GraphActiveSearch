@@ -9,12 +9,13 @@ using Distributions
 using BasicPOMCP
 using Random
 using LinearAlgebra
-using LightGraphs
+using Graphs
 using StatsBase
 using ParticleFilters
 using Plots  
 using D3Trees
 using Dates
+using SmallCouplingDynamicCavity
 
 include("likelihoods.jl")
 include("utilities.jl")
@@ -67,7 +68,7 @@ end
 #  POMDP components
 ########################
 POMDPs.initialstate(m::ASPOMDP) = ImplicitDistribution(rng -> begin
-    sampled = sample_random_world(m.n_nodes; rng=rng)   # sampled is an ASState containing labels
+    sampled = sample_epidemic_process(m.n_nodes; rng=rng)   # sampled is an ASState containing labels
     return sampled
 end)
 
@@ -336,6 +337,38 @@ function sample_random_world(n_nodes; rng=MersenneTwister(), seed=nothing)
 
     found = falses(n_nodes)
     return ASState(graph, labels, found, false)
+end
+
+########################
+# Prior world sampler (connected ER + epidemic process)
+########################
+
+function sample_epidemic_process(n_nodes; rng=MersenneTwister(), seed=nothing)
+    p_edge = 0.15 # controls graph density
+    num_iterations = 2*n_nodes
+    beta = 0.1 # infection prob
+    # 1. Generate a random graph
+    if seed !== nothing
+        g = erdos_renyi(n_nodes, p_edge; seed=seed)
+    else
+        g = erdos_renyi(n_nodes, p_edge)  
+    end
+
+    # Constant infection rate
+    lambda = zeros(n_nodes, n_nodes, num_iterations+1)
+    for e in edges(g)
+        lambda[src(e), dst(e), :] = ones(num_iterations+1) * beta
+        lambda[dst(e), src(e), :] = ones(num_iterations+1) * beta
+    end
+
+    infection_model = SI(0.0, n_nodes, num_iterations)
+    model = EpidemicModel(infection_model, g, num_iterations, log.(1 .- lambda))
+    config = sim_epidemics(model)
+
+    graph = [neighbors(g, i) for i in 1:n_nodes]
+    found = falses(n_nodes)
+    rand_iteration = rand(1:num_iterations)
+    return ASState(graph, config[:,rand_iteration], found, false)
 end
 
 ########################
